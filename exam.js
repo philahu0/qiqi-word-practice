@@ -1,7 +1,6 @@
 (function(){
   // 单词测试：选一个词表，抽 25 个词（不足 25 个就全测），每个词只考一个方向；
   // 测试中不显示对错，全部答完才出成绩；满分 100，88 分通过。
-  // 挑词：先挑以前测试里还没答对过的词，其中按常用程度（WORD_RANK）从常用到不常用。
   const SIZE=25,PASS=88,app=document.querySelector('#app'),esc=window.LearningApp.escape,rank=window.WORD_RANK||{};
   const listName=n=>n>=21?'GW Unit '+(n-20):'List '+n;
   function store(){let s=window.LearningApp.read();s.exam||={};s.exam.history||={};return s.exam}
@@ -11,15 +10,20 @@
   const shuffle=a=>{for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
   const byId=id=>(window.VOCAB||[]).find(w=>w.id===id);
   function passedIds(n){let ok=new Set();for(let t of store().history[n]||[])for(let it of t.items||[])if(it.ok)ok.add(it.id);return ok}
-  function pick(n){let ok=passedIds(n),ws=wordsOf(n).sort((a,b)=>(ok.has(a.id)-ok.has(b.id))||((rank[a.id]??6e4)-(rank[b.id]??6e4)));
-    let chosen=shuffle(ws.slice(0,Math.min(SIZE,ws.length))),half=Math.floor(chosen.length/2);
-    return chosen.map((w,i)=>({id:w.id,dir:isGW(w)?'cn':(i<half?'cn':'en'),answer:null})).sort(()=>Math.random()-.5)}
+  // 挑词（参考学校默写卷）：以前没答对过的词优先；最简单的常用词（常用排名前 600，如 feel、same）放到最后；
+  // 其余按「形容词/副词/动词/介词等 3 : 名词/词组 2」混合，同类里随机挑。
+  const EASY_RANK=600,isEasy=w=>(rank[w.id]??6e4)<EASY_RANK,nonNoun=w=>/^(adj|adv|prep|conj|v|vt|vi|pron|num|aux)\./.test(w.chinese.trim());
+  function pick(n){let ok=passedIds(n),ws=wordsOf(n),size=Math.min(SIZE,ws.length),out=[];
+    let tiers=[ws.filter(w=>!ok.has(w.id)&&!isEasy(w)),ws.filter(w=>ok.has(w.id)&&!isEasy(w)),ws.filter(w=>!ok.has(w.id)&&isEasy(w)),ws.filter(w=>ok.has(w.id)&&isEasy(w))];
+    for(let t of tiers){let a=shuffle(t.filter(nonNoun)),b=shuffle(t.filter(w=>!nonNoun(w)));for(let k=0;(a.length||b.length)&&out.length<size;k++){let src=(k%5<3?a:b).length?(k%5<3?a:b):(a.length?a:b);out.push(src.shift())}}
+    let half=Math.floor(out.length/2),order=shuffle(out.map((w,i)=>i));
+    return shuffle(out.map((w,i)=>({id:w.id,dir:isGW(w)?'cn':(order[i]<half?'cn':'en'),answer:null})))}
   function grade(item){let w=byId(item.id),a=String(item.answer||'').trim();if(!w||!a)return false;
     return item.dir==='cn'?normalize(a)===normalize(w.english):chineseParts(w.chinese).includes(a.replace(/[\s。.!！]/g,''))}
   function setNav(){document.querySelectorAll('header nav button').forEach(b=>b.classList.toggle('active',b.id==='exam-nav'))}
   function best(n){let h=store().history[n]||[];return h.length?Math.max(...h.map(t=>t.score)):null}
   function list(){window.LearningApp.leave();setNav();let e=store(),cur=e.current;
-    app.innerHTML=`<div class="eyebrow">WORD TEST</div><h1>单词测试</h1><p>每次从一个词表里抽 25 个词，每个词考中译英或英译中其中一个方向。每题 4 分，满分 100，<strong>${PASS} 分通过</strong>。测试中不显示对错，25 题全部答完才出成绩。先测常用词，测错的词下次会优先再考。</p>
+    app.innerHTML=`<div class="eyebrow">WORD TEST</div><h1>单词测试</h1><p>每次从一个词表里抽 25 个词，每个词考中译英或英译中其中一个方向。每题 4 分，满分 100，<strong>${PASS} 分通过</strong>。测试中不显示对错，25 题全部答完才出成绩。挑词参考学校默写：跳过最简单的词，形容词、副词、动词这类抽象词多考一些；测错的词下次会优先再考。</p>
     <div class="grid">${lists().map(n=>{let b=best(n),h=e.history[n]||[],going=cur?.list===n,passed=h.some(t=>t.passed);return `<button class="list exam-list ${passed?'exam-passed':''}" data-exam-list="${n}"><div class="num">${n>=21?'GREAT WRITING':'WORD LIST '+String(n).padStart(2,'0')}</div><h2>${esc(listName(n))}</h2><p>${wordsOf(n).length} 词 · 每次 ${Math.min(SIZE,wordsOf(n).length)} 题</p><div class="list-bottom"><span>${b==null?'尚未测试':'最高 '+b+' 分 · 测过 '+h.length+' 次'}${passed?' · ✓ 通过':''}</span>${h.length?`<span class="exam-last" data-exam-last="${n}">上次成绩 ›</span>`:''}<span>${going?'继续测试 '+cur.items.filter(x=>x.answer!=null).length+'/'+cur.items.length+' →':'开始测试 →'}</span></div></button>`}).join('')}</div>`;
     app.querySelectorAll('[data-exam-list]').forEach(b=>b.onclick=ev=>{let n=Number(b.dataset.examList);if(ev.target.closest('[data-exam-last]')){let r=lastResult(n);if(r)return result(n,r)}start(n)})}
   function start(n){let e=store();if(e.current?.list!==n||!Array.isArray(e.current.items)||!e.current.items.every(x=>byId(x.id))){if(e.current&&e.current.list!==n&&e.current.items.some(x=>x.answer!=null)&&!confirm(listName(e.current.list)+' 的测试还没做完，放弃它开始新的测试吗？'))return;e.current={list:n,items:pick(n),startedAt:Date.now()}}window.LearningApp.commit();question()}
