@@ -28,10 +28,12 @@
   const reached=(goals,v)=>goals.filter(g=>v>=g[0]).length;
   const kpDays=()=>Object.entries(store().days).filter(([d,x])=>valid(d)&&count(x)>=DAILY&&!x.base).length;
   // 改版：把当时已领的企鹅数和已发的连续奖励记成底数，清除 Knowledge Points；只做一次
-  function migrate(){let m=store();if(m.v2)return;let doneDays=Object.entries(m.days).filter(([d,x])=>valid(d)&&count(x)>=DAILY).length;
+  function migrate(){let m=store();if(!m.v2){let doneDays=Object.entries(m.days).filter(([d,x])=>valid(d)&&count(x)>=DAILY).length;
     if(!Array.isArray(m.bonus))m.bonus=streakGoals.filter(g=>stats().best>=g[0]).map(g=>'streak-'+g[0]);
     m.base={penguins:Math.min(PENGUINS,doneDays+BONUS*m.bonus.length),keys:[...m.bonus],at:today()};
     for(let x of Object.values(m.days)){if(x&&typeof x==='object'){if(count(x)>=DAILY)x.base=true;delete x.kp}}m.v2=true}
+    // 2026-12-14：清除 Achieve3000 篇数记录（完成的天数和企鹅保留），下次输入的篇数作为新起点；只做一次
+    if(!m.v3){for(let x of Object.values(m.days))if(x&&typeof x==='object')delete x.art;m.v3=true}}
   function bonusKeys(){let m=store();if(!Array.isArray(m.bonus)){m.bonus=streakGoals.filter(g=>stats().best>=g[0]).map(g=>'streak-'+g[0])}return m.bonus}
   function grantBonus(){let keys=bonusKeys(),best=stats().best;for(let g of streakGoals)if(best>=g[0]&&!keys.includes('streak-'+g[0]))keys.push('streak-'+g[0])}
   function penguinCount(){let b=store().base||{penguins:0,keys:[]},extra=bonusKeys().filter(k=>!b.keys.includes(k)).length;return Math.min(PENGUINS,(b.penguins||0)+kpDays()+BONUS*extra)}
@@ -117,7 +119,7 @@
   }
   function merge(incoming){migrate();let m=store();if(incoming?.base&&Number.isFinite(incoming.base.penguins)&&incoming.base.penguins>(m.base?.penguins||0))m.base={penguins:incoming.base.penguins,keys:Array.isArray(incoming.base.keys)?[...incoming.base.keys]:[],at:incoming.base.at};
     if(Array.isArray(incoming?.bonus)){let keys=bonusKeys();for(let k of incoming.bonus)if(typeof k==='string'&&/^streak-\d+$/.test(k)&&!keys.includes(k))keys.push(k)}
-    for(let [d,x] of Object.entries(incoming?.days||{})){if(!valid(d)||!x||typeof x!=='object')continue;let mine=m.days[d]||={};mine.done=Math.max(count(mine),count(x));if(Number.isFinite(x.art))mine.art=Math.max(Number.isFinite(mine.art)?mine.art:0,x.art);if(x.base)mine.base=true;if(x.battery)mine.battery=true;mine.updatedAt=Math.max(Number(mine.updatedAt)||0,Number(x.updatedAt)||0)}
+    for(let [d,x] of Object.entries(incoming?.days||{})){if(!valid(d)||!x||typeof x!=='object')continue;let mine=m.days[d]||={};mine.done=Math.max(count(mine),count(x));if(Number.isFinite(x.art)&&incoming.v3)mine.art=Math.max(Number.isFinite(mine.art)?mine.art:0,x.art);if(x.base)mine.base=true;if(x.battery)mine.battery=true;mine.updatedAt=Math.max(Number(mine.updatedAt)||0,Number(x.updatedAt)||0)}
     for(let x of incoming?.quizzes||[])if(x&&valid(x.date)&&Number.isFinite(x.total)&&!m.quizzes.some(y=>y.date===x.date&&y.total===x.total))m.quizzes.push({date:x.date,total:x.total,at:Number(x.at)||0});
     for(let x of incoming?.lexile||[])if(x&&valid(x.date)&&Number.isFinite(x.value)&&!m.lexile.some(y=>y.date===x.date&&y.value===x.value))m.lexile.push({date:x.date,value:x.value,at:Number(x.at)||0});
     refreshDot()}
