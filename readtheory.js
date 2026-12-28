@@ -22,8 +22,10 @@
   const valid=d=>/^\d{4}-\d{2}-\d{2}$/.test(d);
   function store(){let state=window.LearningApp.read();state.readtheory||={};state.readtheory.days||={};state.readtheory.lexile||=[];state.readtheory.quizzes||=[];return state.readtheory}
   // 之前记录过的最大值（不含 before 当天及之后）；key 是 kp（ReadTheory）或 art（Achieve3000）
-  const kpBefore=(before,key)=>Math.max(0,...Object.entries(store().days).filter(([d,x])=>valid(d)&&d<before&&Number.isFinite(x?.[key])).map(([,x])=>x[key]));
-  const lastKpBefore=(before,key)=>{let e=Object.entries(store().days).filter(([d,x])=>valid(d)&&d<before&&Number.isFinite(x?.[key])).sort((a,b)=>b[0].localeCompare(a[0]))[0];return e?{date:e[0],kp:e[1][key]}:null};
+  // start 里是家长设好的起点（例如 ReadTheory 加回时的 186 分）：只当作“上次记录”，不算完成、不发企鹅
+  const startOf=key=>{let x=store().start?.[key];return x&&valid(x.date)&&Number.isFinite(x.value)?x:null};
+  const kpBefore=(before,key)=>{let st=startOf(key);return Math.max(st&&st.date<=before?st.value:0,...Object.entries(store().days).filter(([d,x])=>valid(d)&&d<before&&Number.isFinite(x?.[key])).map(([,x])=>x[key]))};
+  const lastKpBefore=(before,key)=>{let e=Object.entries(store().days).filter(([d,x])=>valid(d)&&d<before&&Number.isFinite(x?.[key])).sort((a,b)=>b[0].localeCompare(a[0]))[0],st=startOf(key);if(e)return {date:e[0],kp:e[1][key]};return st&&st.date<=before?{date:st.date,kp:st.value}:null};
   const count=x=>Math.min(DAILY,Math.max(0,Math.floor(Number(x?.done)||0)));
   const done=x=>count(x)>=DAILY||!!x?.battery;
   const weekOf=d=>{let n=dayNum(d);return n-((new Date(n*864e5).getUTCDay()+6)%7)};
@@ -45,7 +47,8 @@
     // 2026-12-14：清除 Achieve3000 篇数记录（完成的天数和企鹅保留），下次输入的篇数作为新起点；只做一次
     if(!m.v3){for(let x of Object.values(m.days))if(x&&typeof x==='object')delete x.art;m.v3=true}
     // 2026-12-28：加回 ReadTheory，Knowledge Points 从下一次输入重新起算（不会带回改版前的旧分数）；只做一次
-    if(!m.v4){for(let x of Object.values(m.days))if(x&&typeof x==='object')delete x.kp;m.v4=true}}
+    //   家长给的当前分数 186 作为起点，之后输入大于 186 才算完成
+    if(!m.v4){for(let x of Object.values(m.days))if(x&&typeof x==='object')delete x.kp;m.start||={};m.start.kp={value:186,date:'2026-12-28'};m.v4=true}}
   function bonusKeys(){let m=store();if(!Array.isArray(m.bonus)){m.bonus=streakGoals.filter(g=>stats().best>=g[0]).map(g=>'streak-'+g[0])}return m.bonus}
   function grantBonus(){let keys=bonusKeys(),best=stats().best;for(let g of streakGoals)if(best>=g[0]&&!keys.includes('streak-'+g[0]))keys.push('streak-'+g[0])}
   function penguinCount(){let b=store().base||{penguins:0,keys:[]},extra=bonusKeys().filter(k=>!b.keys.includes(k)).length;return Math.min(PENGUINS,(b.penguins||0)+kpDays()+BONUS*extra)}
@@ -126,7 +129,7 @@
     app.querySelector('#rt-lex-form').onsubmit=saveLexile;
     app.querySelector('#rt-kp-form').onsubmit=e=>{e.preventDefault();let raw=String(new FormData(e.target).get('kp')||'').replace(/[,，\s]/g,''),n=Number(raw),msg=document.querySelector('#rt-kp-message'),d=today(),prev=kpBefore(d,key);
       if(!/^\d+$/.test(raw)||n>src.max){msg.textContent='请输入 '+src.name+' 上看到的'+src.what+'（只填数字）。';return}
-      let m=store(),x=m.days[d]||={},first=!Object.entries(m.days).some(([k,y])=>k<d&&Number.isFinite(y?.[key]));
+      let m=store(),x=m.days[d]||={},first=!startOf(key)&&!Object.entries(m.days).some(([k,y])=>k<d&&Number.isFinite(y?.[key]));
       if(!first&&n<=prev){msg.textContent='这个数字没有比上次（'+fmt(prev,src)+'）多。先去 '+src.name+' '+src.todo+'，再回来输入吧。';return}
       let had=penguinCount(),bonusBefore=[...bonusKeys()];x[key]=n;x.done=DAILY;delete x.battery;x.updatedAt=Date.now();grantBonus();window.LearningApp.commit();page(id);let got=penguinCount()-had,h=app.querySelector('.rt-today h2');if(got>0)celebrate(had,got,bonusKeys().filter(k=>!bonusBefore.includes(k)),src);
       document.querySelector('#rt-kp-message').textContent=(first?'已记下起点：'+fmt(n,src)+'。':src.more+fmt(n-prev,src)+'，真棒！')+(got>0?' 获得 '+got+' 只新企鹅！':'');if(got>0)h.textContent+=' 获得 '+got+' 只新企鹅！'};
@@ -135,6 +138,7 @@
   function merge(incoming){migrate();let m=store();if(incoming?.base&&Number.isFinite(incoming.base.penguins)&&incoming.base.penguins>(m.base?.penguins||0))m.base={penguins:incoming.base.penguins,keys:Array.isArray(incoming.base.keys)?[...incoming.base.keys]:[],at:incoming.base.at};
     if(Array.isArray(incoming?.bonus)){let keys=bonusKeys();for(let k of incoming.bonus)if(typeof k==='string'&&/^streak-\d+$/.test(k)&&!keys.includes(k))keys.push(k)}
     for(let [d,x] of Object.entries(incoming?.days||{})){if(!valid(d)||!x||typeof x!=='object')continue;let mine=m.days[d]||={};mine.done=Math.max(count(mine),count(x));if(Number.isFinite(x.art)&&incoming.v3)mine.art=Math.max(Number.isFinite(mine.art)?mine.art:0,x.art);if(Number.isFinite(x.kp)&&incoming.v4)mine.kp=Math.max(Number.isFinite(mine.kp)?mine.kp:0,x.kp);if(x.base)mine.base=true;if(x.battery)mine.battery=true;mine.updatedAt=Math.max(Number(mine.updatedAt)||0,Number(x.updatedAt)||0)}
+    for(let [k,x] of Object.entries(incoming?.start||{}))if(/^(kp|art)$/.test(k)&&x&&valid(x.date)&&Number.isFinite(x.value)&&!startOf(k))(m.start||={})[k]={value:x.value,date:x.date};
     for(let x of incoming?.quizzes||[])if(x&&valid(x.date)&&Number.isFinite(x.total)&&!m.quizzes.some(y=>y.date===x.date&&y.total===x.total))m.quizzes.push({date:x.date,total:x.total,at:Number(x.at)||0});
     for(let x of incoming?.lexile||[])if(x&&valid(x.date)&&Number.isFinite(x.value)&&!m.lexile.some(y=>y.date===x.date&&y.value===x.value))m.lexile.push({date:x.date,value:x.value,at:Number(x.at)||0});
     refreshDot()}
