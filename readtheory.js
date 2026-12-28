@@ -116,8 +116,7 @@
       <h2>${s.todayDone?'🎉 今天的阅读任务完成啦！':'📖 今天的阅读任务：'+src.task}</h2>
       ${doneByOther?`<p class="hint">今天已经在 ${other.name} 完成了。这里也可以记一下，但今天的企鹅已经领过了。</p>`:''}
       <div class="rt-go"><a class="button primary" href="${src.url}" target="_blank" rel="noopener">打开 ${src.name} ↗</a><span class="hint">${src.go}</span></div>
-      <form id="rt-kp-form" class="rt-kp-form"><label>${src.label}<input name="kp" inputmode="numeric" pattern="[0-9,]*" placeholder="${src.placeholder}" autocomplete="off" value="${t[key]??''}"></label>
-        <label class="rt-shot-pick">附上一张 ${src.name} 页面的截图（要能看到${src.what}）<input name="shot" type="file" accept="image/*"></label><button class="primary">${t[key]!=null?'更新':'提交'}</button></form>
+      <form id="rt-kp-form" class="rt-kp-form"><label>${src.label}<input name="kp" inputmode="numeric" pattern="[0-9,]*" placeholder="${src.placeholder}" autocomplete="off" value="${t[key]??''}"></label><button class="primary">${t[key]!=null?'更新':'提交'}</button></form>
       <p id="rt-kp-message" class="hint" role="status">${(l=>l?'上次记录：'+fmt(l.kp,src)+'（'+esc(l.date)+'）'+(t[key]!=null?' · 今天：'+fmt(t[key],src):''):'')(lastKpBefore(today(),key))}</p>
     </section>
     ${batteryReminder()}
@@ -125,37 +124,20 @@
     <section class="card rt-section"><h2>最近 7 天</h2>${week()}</section>
     <section class="card rt-section"><h2>连续完成 · 里程碑</h2>${goalRow(streakGoals,s.best)}${(n=>n?`<div class="progress"><i style="width:${Math.min(100,s.best/n[0]*100)}%"></i></div><p class="hint">再连续 ${n[0]-s.best} 天达成「${n[1]}」，再送 ${BONUS} 只企鹅</p>`:'<p class="hint">连续里程碑全部达成！</p>')(streakGoals.find(g=>s.best<g[0]))}</section>
     ${lexileSection()}
-    ${collection()}
-    ${shotsSection()}`;
-    shotsBind();
+    ${collection()}`;
     app.querySelectorAll('[data-rt-battery]').forEach(b=>b.onclick=()=>{let d=b.dataset.rtBattery;if(!valid(d)||d>=today())return;let m=store(),x=m.days[d]||={};if(x.battery)delete x.battery;else{if(count(x)>=DAILY||!batteriesLeft(d))return;x.battery=true}x.updatedAt=Date.now();window.LearningApp.commit();page(id)});
     app.querySelector('#rt-lex-form').onsubmit=saveLexile;
-    app.querySelector('#rt-kp-form').onsubmit=async e=>{e.preventDefault();let form=e.target,file=new FormData(form).get('shot'),raw=String(new FormData(form).get('kp')||'').replace(/[,，\s]/g,''),n=Number(raw),msg=document.querySelector('#rt-kp-message'),d=today(),prev=kpBefore(d,key);
+    app.querySelector('#rt-kp-form').onsubmit=e=>{e.preventDefault();let raw=String(new FormData(e.target).get('kp')||'').replace(/[,，\s]/g,''),n=Number(raw),msg=document.querySelector('#rt-kp-message'),d=today(),prev=kpBefore(d,key);
       if(!/^\d+$/.test(raw)||n>src.max){msg.textContent='请输入 '+src.name+' 上看到的'+src.what+'（只填数字）。';return}
       let m=store(),x=m.days[d]||={},first=!startOf(key)&&!Object.entries(m.days).some(([k,y])=>k<d&&Number.isFinite(y?.[key]));
       if(!first&&n<=prev){msg.textContent='这个数字没有比上次（'+fmt(prev,src)+'）多。先去 '+src.name+' '+src.todo+'，再回来输入吧。';return}
-      if(!(file instanceof Blob)||!file.size){msg.textContent='还要附上一张 '+src.name+' 页面的截图，才能领企鹅。';return}
-      let btn_=form.querySelector('button');btn_.disabled=true;msg.textContent='正在上传截图…';let path;
-      try{path=await window.CloudSync?.uploadShot?.(await shrink(file),d+'-'+id+'-'+Date.now()+'.jpg');if(!path)throw Error('云端还没接通')}
-      catch(err){btn_.disabled=false;msg.textContent='截图没有上传成功：'+(err?.message||err)+'。请稍后再试。';return}
-      x=store().days[d]||={};(x.shots||=[]).push({src:id,path,value:n,at:Date.now()});
       let had=penguinCount(),bonusBefore=[...bonusKeys()];x[key]=n;x.done=DAILY;delete x.battery;x.updatedAt=Date.now();grantBonus();window.LearningApp.commit();page(id);let got=penguinCount()-had,h=app.querySelector('.rt-today h2');if(got>0)celebrate(had,got,bonusKeys().filter(k=>!bonusBefore.includes(k)),src);
       document.querySelector('#rt-kp-message').textContent=(first?'已记下起点：'+fmt(n,src)+'。':src.more+fmt(n-prev,src)+'，真棒！')+(got>0?' 获得 '+got+' 只新企鹅！':'');if(got>0)h.textContent+=' 获得 '+got+' 只新企鹅！'};
     refreshDot();
   }
-  // 截图：缩小成最长边 1600 的 JPEG 再上传
-  async function shrink(file){let img=await new Promise((ok,bad)=>{let i=new Image(),u=URL.createObjectURL(file);i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=()=>{URL.revokeObjectURL(u);bad(Error('这个文件不是图片'))};i.src=u});
-    let k=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-    return await new Promise((ok,bad)=>c.toBlob(b=>b?ok(b):bad(Error('图片处理失败')),'image/jpeg',.8))}
-  // 家长查看：最近 14 天的截图，展开时才去云端取图（链接 1 小时内有效）
-  function shotList(){let days=store().days,from=new Date((dayNum(today())-13)*864e5).toISOString().slice(0,10);
-    return Object.entries(days).filter(([d,x])=>valid(d)&&d>=from&&Array.isArray(x?.shots)).flatMap(([d,x])=>x.shots.filter(y=>y&&typeof y.path==='string'&&SOURCES[y.src]).map(y=>({...y,date:d}))).sort((a,b)=>b.at-a.at)}
-  function shotsSection(){let list=shotList();return `<section class="card rt-section rt-shots"><details id="rt-shots"><summary><h2>📷 阅读截图（家长查看）· 最近 14 天 ${list.length} 张</h2></summary>
-    ${list.length?`<div class="rt-shot-grid">${list.map(y=>`<figure><a target="_blank" rel="noopener" data-shot="${esc(y.path)}"><img alt="${esc(SOURCES[y.src].name)} 截图"></a><figcaption>${esc(y.date)} · ${esc(SOURCES[y.src].name)} · ${esc(fmt(y.value,SOURCES[y.src]))}</figcaption></figure>`).join('')}</div>`:'<p class="hint">还没有截图。</p>'}</details></section>`}
-  function shotsBind(){let box=app.querySelector('#rt-shots');if(!box)return;box.addEventListener('toggle',async()=>{if(!box.open)return;for(let a of box.querySelectorAll('[data-shot]')){if(a.href)continue;let u=await window.CloudSync?.shotUrl?.(a.dataset.shot);if(u){a.href=u;a.querySelector('img').src=u}else a.querySelector('img').alt='（看不到：请先登录家庭账号）'}})}
   function merge(incoming){migrate();let m=store();if(incoming?.base&&Number.isFinite(incoming.base.penguins)&&incoming.base.penguins>(m.base?.penguins||0))m.base={penguins:incoming.base.penguins,keys:Array.isArray(incoming.base.keys)?[...incoming.base.keys]:[],at:incoming.base.at};
     if(Array.isArray(incoming?.bonus)){let keys=bonusKeys();for(let k of incoming.bonus)if(typeof k==='string'&&/^streak-\d+$/.test(k)&&!keys.includes(k))keys.push(k)}
-    for(let [d,x] of Object.entries(incoming?.days||{})){if(!valid(d)||!x||typeof x!=='object')continue;let mine=m.days[d]||={};mine.done=Math.max(count(mine),count(x));if(Number.isFinite(x.art)&&incoming.v3)mine.art=Math.max(Number.isFinite(mine.art)?mine.art:0,x.art);if(Number.isFinite(x.kp)&&incoming.v4)mine.kp=Math.max(Number.isFinite(mine.kp)?mine.kp:0,x.kp);if(Array.isArray(x.shots))for(let y of x.shots)if(y&&typeof y.path==='string'&&SOURCES[y.src]&&!(mine.shots||=[]).some(z=>z.path===y.path))mine.shots.push({src:y.src,path:y.path,value:Number(y.value)||0,at:Number(y.at)||0});if(x.base)mine.base=true;if(x.battery)mine.battery=true;mine.updatedAt=Math.max(Number(mine.updatedAt)||0,Number(x.updatedAt)||0)}
+    for(let [d,x] of Object.entries(incoming?.days||{})){if(!valid(d)||!x||typeof x!=='object')continue;let mine=m.days[d]||={};mine.done=Math.max(count(mine),count(x));if(Number.isFinite(x.art)&&incoming.v3)mine.art=Math.max(Number.isFinite(mine.art)?mine.art:0,x.art);if(Number.isFinite(x.kp)&&incoming.v4)mine.kp=Math.max(Number.isFinite(mine.kp)?mine.kp:0,x.kp);if(x.base)mine.base=true;if(x.battery)mine.battery=true;mine.updatedAt=Math.max(Number(mine.updatedAt)||0,Number(x.updatedAt)||0)}
     for(let [k,x] of Object.entries(incoming?.start||{}))if(/^(kp|art)$/.test(k)&&x&&valid(x.date)&&Number.isFinite(x.value)&&!startOf(k))(m.start||={})[k]={value:x.value,date:x.date};
     for(let x of incoming?.quizzes||[])if(x&&valid(x.date)&&Number.isFinite(x.total)&&!m.quizzes.some(y=>y.date===x.date&&y.total===x.total))m.quizzes.push({date:x.date,total:x.total,at:Number(x.at)||0});
     for(let x of incoming?.lexile||[])if(x&&valid(x.date)&&Number.isFinite(x.value)&&!m.lexile.some(y=>y.date===x.date&&y.value===x.value))m.lexile.push({date:x.date,value:x.value,at:Number(x.at)||0});
